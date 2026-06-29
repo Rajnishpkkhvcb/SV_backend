@@ -33,9 +33,25 @@ module.exports = {
 
     const fileUrls = await uploadService.uploadProjectFiles(finalSlug, files);
 
+    const { newLayoutNames, ...cleanData } = data;
+
+    // Apply layout names if provided
+    if (fileUrls.layoutImageUrls && fileUrls.layoutImageUrls.length > 0 && newLayoutNames) {
+      let parsedNames = [];
+      try {
+        parsedNames = JSON.parse(newLayoutNames);
+      } catch (e) {
+        parsedNames = Array.isArray(newLayoutNames) ? newLayoutNames : [newLayoutNames];
+      }
+      fileUrls.layoutImageUrls = fileUrls.layoutImageUrls.map((url, idx) => {
+        const name = parsedNames[idx];
+        return name ? `${url}?name=${encodeURIComponent(name.trim())}` : url;
+      });
+    }
+
     return await prisma.project.create({
       data: {
-        ...data,
+        ...cleanData,
         slug: finalSlug,
         featured: data.featured === 'true' || data.featured === true,
         amenities: Array.isArray(data.amenities) ? data.amenities : (data.amenities ? data.amenities.split(',') : []),
@@ -53,13 +69,110 @@ module.exports = {
       fileUrls = await uploadService.uploadProjectFiles(project.slug, files);
     }
 
+    const { 
+      existingGalleryImageUrls, 
+      existingLayoutImageUrls, 
+      newLayoutNames,
+      ...cleanData 
+    } = data;
+
+    // Handle Cover Image: if frontend sends coverImageUrl explicitly (could be existing URL or null)
+    let coverImageUrl = project.coverImageUrl;
+    if (cleanData.hasOwnProperty('coverImageUrl')) {
+      coverImageUrl = cleanData.coverImageUrl === 'null' || cleanData.coverImageUrl === '' ? null : cleanData.coverImageUrl;
+    }
+    if (fileUrls.coverImageUrl) {
+      coverImageUrl = fileUrls.coverImageUrl;
+    }
+
+    // Handle Brochure: if frontend sends brochureUrl explicitly (could be existing URL or null)
+    let brochureUrl = project.brochureUrl;
+    if (cleanData.hasOwnProperty('brochureUrl')) {
+      brochureUrl = cleanData.brochureUrl === 'null' || cleanData.brochureUrl === '' ? null : cleanData.brochureUrl;
+    }
+    if (fileUrls.brochureUrl) {
+      brochureUrl = fileUrls.brochureUrl;
+    }
+
+    // Parse and merge gallery images
+    let finalGalleryImageUrls = project.galleryImageUrls;
+    if (existingGalleryImageUrls !== undefined) {
+      let existingGallery = [];
+      try {
+        existingGallery = JSON.parse(existingGalleryImageUrls);
+      } catch (e) {
+        existingGallery = Array.isArray(existingGalleryImageUrls)
+          ? existingGalleryImageUrls
+          : [existingGalleryImageUrls].filter(Boolean);
+      }
+      const newGallery = fileUrls.galleryImageUrls || [];
+      finalGalleryImageUrls = [...existingGallery, ...newGallery];
+    } else if (fileUrls.galleryImageUrls) {
+      finalGalleryImageUrls = [...project.galleryImageUrls, ...fileUrls.galleryImageUrls];
+    }
+
+    // Parse and merge layout images with name params
+    let finalLayoutImageUrls = project.layoutImageUrls;
+    if (existingLayoutImageUrls !== undefined) {
+      let existingLayouts = [];
+      try {
+        existingLayouts = JSON.parse(existingLayoutImageUrls);
+      } catch (e) {
+        existingLayouts = Array.isArray(existingLayoutImageUrls)
+          ? existingLayoutImageUrls
+          : [existingLayoutImageUrls].filter(Boolean);
+      }
+
+      let newLayouts = fileUrls.layoutImageUrls || [];
+      if (newLayouts.length > 0 && newLayoutNames) {
+        let parsedNames = [];
+        try {
+          parsedNames = JSON.parse(newLayoutNames);
+        } catch (e) {
+          parsedNames = Array.isArray(newLayoutNames) ? newLayoutNames : [newLayoutNames];
+        }
+        newLayouts = newLayouts.map((url, idx) => {
+          const name = parsedNames[idx];
+          return name ? `${url}?name=${encodeURIComponent(name.trim())}` : url;
+        });
+      }
+      finalLayoutImageUrls = [...existingLayouts, ...newLayouts];
+    } else if (fileUrls.layoutImageUrls) {
+      let newLayouts = fileUrls.layoutImageUrls;
+      if (newLayoutNames) {
+        let parsedNames = [];
+        try {
+          parsedNames = JSON.parse(newLayoutNames);
+        } catch (e) {
+          parsedNames = Array.isArray(newLayoutNames) ? newLayoutNames : [newLayoutNames];
+        }
+        newLayouts = newLayouts.map((url, idx) => {
+          const name = parsedNames[idx];
+          return name ? `${url}?name=${encodeURIComponent(name.trim())}` : url;
+        });
+      }
+      finalLayoutImageUrls = [...project.layoutImageUrls, ...newLayouts];
+    }
+
+    // Prevent direct update of image fields through cleanData, we set them explicitly
+    delete cleanData.coverImageUrl;
+    delete cleanData.brochureUrl;
+    delete cleanData.galleryImageUrls;
+    delete cleanData.layoutImageUrls;
+    delete cleanData.existingGalleryImageUrls;
+    delete cleanData.existingLayoutImageUrls;
+    delete cleanData.newLayoutNames;
+
     return await prisma.project.update({
       where: { id },
       data: {
-        ...data,
+        ...cleanData,
+        coverImageUrl,
+        brochureUrl,
+        galleryImageUrls: finalGalleryImageUrls,
+        layoutImageUrls: finalLayoutImageUrls,
         featured: data.featured !== undefined ? (data.featured === 'true' || data.featured === true) : project.featured,
         amenities: data.amenities ? (Array.isArray(data.amenities) ? data.amenities : data.amenities.split(',')) : project.amenities,
-        ...fileUrls,
       },
     });
   },
